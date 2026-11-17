@@ -43,6 +43,7 @@ class Camera(Node):
 
         self.calib = crb.Calib.from_dict(calib_data)
         self.calib_u = self.calib.get_undistorted()
+        self.calib_u_no_homo = self.calib.get_undistorted(use_homo=False)
 
         self.mask = None
 
@@ -106,7 +107,7 @@ class Camera(Node):
                 f"  raw={self.publish_raw}\n" +
                 f"  plane={self.publish_plane}")
 
-    def capture(self):
+    def capture(self, use_homo: bool = True):
         self._frame_no += 1
         self.timestamp = self.get_clock().now().to_msg()
 
@@ -148,7 +149,8 @@ class Camera(Node):
 
             t2 = time.time() - t
 
-        self.img_u = self.calib.transform_image_to(self.calib_u, self.img)
+        self.img_u = self.calib.transform_image_to(
+            self.calib_u if use_homo else self.calib_u_no_homo, self.img)
 
         if self.publish_plane:
             t = time.time()

@@ -336,14 +336,15 @@ class Calib():
 
         return g.p2e(u).T
 
-    def get_undistorted(self) -> 'Calib':
+    def get_undistorted(self, use_homo: bool=True) -> 'Calib':
         mat_k, roi = cv2.getOptimalNewCameraMatrix(
             self.mat_k, self.dist, (self.w, self.h), 1, (self.w, self.h))
         calib = Calib(w=self.w, h=self.h)
         calib.mat_k = mat_k
         calib.r_vec = self.r_vec
         calib.t_vec = self.t_vec
-        calib.update_homography()
+        if use_homo:
+            calib.update_homography()
         return calib
 
 
