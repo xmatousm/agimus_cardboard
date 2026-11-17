@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 import time
 import argparse
@@ -73,6 +74,9 @@ class Camera(Node):
         self.timestamp = self.get_clock().now().to_msg()
 
         if simulate_file is not None:
+            if not os.path.isfile(simulate_file):
+                raise FileNotFoundError(f"File not exists: {simulate_file}")
+
             self.simulated_image = cv2.imread(simulate_file)
             self.simulated_image = cv2.cvtColor(self.simulated_image,
                                                 cv2.COLOR_RGB2GRAY)
