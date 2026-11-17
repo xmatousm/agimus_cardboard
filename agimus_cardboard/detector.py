@@ -6,7 +6,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.node import Node
 from builtin_interfaces.msg import Duration as DurationMsg
 from sensor_msgs.msg import Image as MsgImage
-
+from std_msgs.msg import Bool as MsgBool
 import agimus_cardboard.crbtools as crb
 import agimus_cardboard.draw as draw
 
@@ -23,6 +23,7 @@ import geometry.basic as gb
 from visualization_msgs.msg import Marker, MarkerArray
 from geometry_msgs.msg import Point
 from std_msgs.msg import ColorRGBA
+from agimus_controller_mod_ros import node_utils as utils
 
 
 class Detector(Node):
@@ -35,10 +36,15 @@ class Detector(Node):
                  simulate_file: Optional[str] = None,
                  mask_file: Optional[str] = None,
                  detect_holder: bool = False,
-                 camera_embedded: bool = True):
+                 camera_embedded: bool = True,
+                 pose_client: bool = False):
         super().__init__("detector")
 
         self.camera_embedded = camera_embedded
+
+        # do_work is used by init_spin_node
+        if self.camera_embedded:
+            self.do_work = self._do_work
 
         self.bridge = cv_bridge.CvBridge()
 
@@ -52,6 +58,8 @@ class Detector(Node):
         self.opt = crb.Opt()
         self.is_debug = self.get_logger().is_enabled_for(LoggingSeverity.DEBUG)
         self.detect_holder = detect_holder
+
+        assert not detect_holder or not pose_client
 
         clist = ['empty', 'full', 'edge', 'template', 'edge_points']
         clr = self.params.detector.color
@@ -124,6 +132,18 @@ class Detector(Node):
             self.camera_node = Camera(calib_file, simulate_file,
                                       mask_file,
                                       name=self.get_name() + '_' + 'camera')
+            self.camera_side_node = None
+            if pose_client:
+                calib_side_file = calib_file[:-5] + '_side.yaml'
+                simulate_side_file = None
+                if simulate_file is not None:
+                    simulate_side_file = simulate_file[
+                                             :-4] + '_side' + simulate_file[-4:]
+
+                self.camera_side_node = Camera(
+                    calib_side_file, simulate_side_file, None,
+                    name=self.get_name() + '_' + 'camera_side')
+
         else:
             self.subscriber = self.create_subscription(
                 MsgImage,
@@ -134,6 +154,23 @@ class Detector(Node):
                     reliability=ReliabilityPolicy.BEST_EFFORT,
                 ),
             )
+
+            if pose_client:
+                raise NotImplementedError()
+
+        if pose_client:
+            # subscriber for happy-pose requests
+            # (message not used, each request just set pose_request to True)
+            self.pose_request_subscriber = self.create_subscription(
+                MsgBool,
+                "pose_request",
+                self.pose_request_callback,
+                qos_profile=QoSProfile(
+                    depth=1,
+                    reliability=ReliabilityPolicy.BEST_EFFORT,
+                ),
+            )
+        self.pose_request = False
 
         # publisher for all holes
         self._hole_publisher = self.create_publisher(
@@ -199,6 +236,10 @@ class Detector(Node):
         self.t0: float = self.get_clock().now().nanoseconds / 1e9
         self.t: float = self.t0
 
+    def pose_request_callback(self, msg_in):
+        self.get_logger().info("Pose requested.")
+        self.pose_request = True
+
     def image_callback(self, msg_in: MsgImage):
         assert not self.camera_embedded
         cur_t: float = self.get_clock().now().nanoseconds / 1e9
@@ -212,14 +253,11 @@ class Detector(Node):
         self.image_process()
 
     def capture(self):
-        self.get_logger().debug(f"Capture")
-        t0 = time.time()
         assert self.camera_embedded
-        self.camera_node.capture()
-        self.timestamp = self.camera_node.timestamp
-        self.img_u = self.camera_node.img_u
-        t1 = time.time() - t0
-        self.get_logger().debug(f"Capture done [{t1:.2f} s]")
+        with utils.DebugTimer("Capture", self) as t:
+            self.camera_node.capture()
+            self.timestamp = self.camera_node.timestamp
+            self.img_u = self.camera_node.img_u
 
     def holes_to_robot_space_msg_marker(
             self, hole_lines, hole_ids, hole_filled,
@@ -279,47 +317,73 @@ class Detector(Node):
         return msg, marker_array
 
     def do_detect_holder(self):
-        t = time.time()
-        holder_trn = crb.detect_holder(self.img_u, self.opt)
+        with utils.DebugTimer("Holder", self, False) as t:
+            holder_trn = crb.detect_holder(self.img_u, self.opt)
 
-        if holder_trn is not None:
-            self.last_holder_trn = holder_trn
+            if holder_trn is not None:
+                self.last_holder_trn = holder_trn
 
-            part_lines, part_ids, part_filled = crb.holder_parts(self.img_u,
+                part_lines, part_ids, part_filled = crb.holder_parts(self.img_u,
                                                                  holder_trn)
-            msg, marker = self.holes_to_robot_space_msg_marker(
-                part_lines, part_ids, part_filled, marker_ns='holder_parts')
+                msg, marker = self.holes_to_robot_space_msg_marker(
+                    part_lines, part_ids, part_filled, marker_ns='holder_parts')
 
-            self._holder_part_marker_publisher.publish(marker)
-            self._holder_part_publisher.publish(msg)
-            t1 = time.time() - t
+                self._holder_part_marker_publisher.publish(marker)
+                self._holder_part_publisher.publish(msg)
 
-            self.get_logger().debug(f"Holder [{t1:.2f} s]: {part_ids}")
+                t.result = f"{part_ids}"
 
-        else:
-            self.get_logger().warning("No holder detected")
+            else:
+                self.get_logger().warning("No holder detected")
 
         if self.last_holder_trn is not None:
             self.img_u = crb.holder_remove(self.img_u, self.last_holder_trn)
 
+    def do_pose_client(self):
+        # capture without homography
+        assert self.camera_embedded
+
+        with utils.DebugTimer("Capture top for pose client", self):
+            self.camera_node.capture(use_homo=False)
+            img_top = self.camera_node.img_u
+
+        with utils.DebugTimer("Capture side for pose client", self):
+            self.camera_side_node.capture(use_homo=False)
+            img_side = self.camera_side_node.img_u
+
+        # cannot use the .info directly due to context caching by rclpy.logger
+        with utils.InfoTimer("Pose client", self):
+            time.sleep(1.5)  # TODO placeholder
+
+        if self.is_debug:
+            fig = self.plt.figure(4)
+            fig.clf()
+            ax = fig.gca()
+            ax.imshow(img_top, cmap='gray', vmin=0, vmax=255)
+            ax.title.set_text("Top for pose client")
+
+            fig = self.plt.figure(5)
+            fig.clf()
+            ax = fig.gca()
+            ax.imshow(img_side, cmap='gray', vmin=0, vmax=255)
+            ax.title.set_text("Side for pose client")
+
+            # redraw figures
+            fig.canvas.draw_idle()
+            fig.canvas.start_event_loop(0.01)
+
     def do_detect_template(self):
-        t = time.time()
-        seg, img_e, u = crb.detect_all_segments(self.img_u, self.opt, self.mask)
-        t1 = time.time() - t
+        with utils.DebugTimer("Detecting template", self, False) as t:
+            seg, img_e, u = crb.detect_all_segments(self.img_u, self.opt, self.mask)
+            t.result = f"{len(seg)} segments"
 
-        self.get_logger().debug(f"Detection: {len(seg)} segments [{t1:.2f} s]")
+        with utils.DebugTimer("Pairs", self, False) as t:
+            pairs = crb.segment_pairs(seg, self.opt)
+            t.result = f"{len(pairs)}"
 
-        t0 = time.time()
-        pairs = crb.segment_pairs(seg, self.opt)
-        t2 = time.time() - t0
+        with utils.DebugTimer("Match", self, False) as t:
+            rot, trn, pair_inl, dq = self.template.match(seg, pairs, u, self.opt)
 
-        self.get_logger().debug(f"Pairs: {len(pairs)} [{t2:.2f} s]")
-
-        t0 = time.time()
-        rot, trn, pair_inl, dq = self.template.match(seg, pairs, u, self.opt)
-        t3 = time.time() - t0
-
-        self.get_logger().debug(f"Match: {t3:.2f} s")
         if rot is not None:
             self.get_logger().debug(f"Pair inl: {pair_inl}")
             self.get_logger().debug(f"Pt inl: {len(dq)}")
@@ -412,35 +476,24 @@ class Detector(Node):
 
         self.get_logger().debug(f"")
 
+    def _do_work(self):
+        # pose client takes very long, do only on request
+        if self.pose_request:
+            self.do_pose_client()
+
+        self.capture()
+        self.image_process()
+
 
 def main(args=None):
-    node = None
-    try:
-        rclpy.init(args=args)
+    parser = argparse.ArgumentParser("detector")
+    parser.add_argument("--template-file", type=str, required=False)
+    parser.add_argument("--calib-file", type=str, required=True)
+    parser.add_argument("--robot-calib-file", type=str, required=False)
+    parser.add_argument("--simulate-file", type=str, required=False)
+    parser.add_argument("--mask-file", type=str, required=False)
+    parser.add_argument("--detect-holder", action="store_true")
+    parser.add_argument("--camera-embedded", action="store_true")
+    parser.add_argument("--pose-client", action="store_true")
 
-        args = rclpy.utilities.remove_ros_args(args)
-
-        parser = argparse.ArgumentParser("detector")
-        parser.add_argument("--template-file", type=str, required=False)
-        parser.add_argument("--calib-file", type=str, required=True)
-        parser.add_argument("--robot-calib-file", type=str, required=False)
-        parser.add_argument("--simulate-file", type=str, required=False)
-        parser.add_argument("--mask-file", type=str, required=False)
-        parser.add_argument("--detect-holder", action="store_true")
-        parser.add_argument("--camera-embedded", action="store_true")
-        args = parser.parse_args(args[1:])  # skip the script name
-
-        node = Detector(**vars(args))
-
-        if node.camera_embedded:
-            while True:
-                node.capture()
-                node.image_process()
-        else:
-            rclpy.spin(node)
-
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if node is not None:
-            node.destroy_node()
+    utils.init_spin_node(args, Detector, parser)
