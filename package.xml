@@ -19,6 +19,7 @@
 
   <!-- External dependencies. -->
   <exec_depend>python3-jinja2</exec_depend>
+  <exec_depend>python3-zmq</exec_depend>
 
   <!-- Kuka dependencies. -->
   <exec_depend>lbr_fri_ros2_stack</exec_depend>

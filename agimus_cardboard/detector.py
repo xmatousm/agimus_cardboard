@@ -1,6 +1,9 @@
 from typing import Optional
+from pathlib import Path
+import json
+import subprocess
+import sys
 import argparse
-import rclpy
 from rclpy.impl.logging_severity import LoggingSeverity
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from rclpy.node import Node
@@ -123,6 +126,8 @@ class Detector(Node):
                     'rot': gb.a2r(data['rot_vec']),
                     'trn': np.array(data['trn']).reshape((3, 1)),
                     'scale': data['scale'],
+                    'rot_w': gb.a2r(data['rot_vec_w']),
+                    'trn_w': np.array(data['trn_w']).reshape((3, 1)),
                 }
 
         self.img_u = None
@@ -159,6 +164,20 @@ class Detector(Node):
                 raise NotImplementedError()
 
         if pose_client:
+            # Workdir to exchange data with pose client
+            self.pose_client_workdir = '/tmp/pose_client'
+            Path(self.pose_client_workdir).mkdir(parents=True, exist_ok=True)
+            self.get_logger().info(
+                f'Pose client temp dir: {self.pose_client_workdir}')
+            # Store calibration files there
+            with open(self.pose_client_workdir + '/top.yml', 'w') as fh:
+                calib_data = self.camera_node.calib_u_no_homo.to_dict()
+                yaml.safe_dump(calib_data, fh)
+
+            with open(self.pose_client_workdir + '/side.yml', 'w') as fh:
+                calib_data = self.camera_side_node.calib_u_no_homo.to_dict()
+                yaml.safe_dump(calib_data, fh)
+
             # subscriber for happy-pose requests
             # (message not used, each request just set pose_request to True)
             self.pose_request_subscriber = self.create_subscription(
@@ -180,7 +199,7 @@ class Detector(Node):
                                    reliability=ReliabilityPolicy.RELIABLE),
         )
 
-        if self.detect_holder:
+        if self.detect_holder or pose_client:
             # publisher for holder
             self._holder_part_publisher = self.create_publisher(
                 Hole,
@@ -316,6 +335,68 @@ class Detector(Node):
 
         return msg, marker_array
 
+    def pose_clent_holes_to_robot_space_msg_marker(
+            self, pose_client_result, marker_ns: str
+    ) -> tuple[Hole, MarkerArray]:
+        msg_ids = []
+        msg_pose1 = []
+        msg_pose2 = []
+        msg_filled = []
+        line_width = 0.005
+
+        marker_array = MarkerArray()
+
+        if self.robot_calib is not None:
+            robot_a = self.robot_calib['rot_w']
+            robot_b = self.robot_calib['trn_w']
+
+            for obj in pose_client_result['objects']:
+                msg_ids += [obj['piece']]
+
+                trn = np.array(obj['T_world_obj'])
+                trn[:3, 3] = trn[:3, 3] * 0.001  # TODO: returned pose is in mm!
+
+                # object is along x-axis, center and orientation is used,
+                # the length is not used
+                x = np.array([[-0.03, 0.03], [0.0, 0.0], [0.0, 0.0]])
+                x = trn[:3, :3] @ x + trn[:3, [3]]
+                x = robot_a @ x + robot_b
+
+                msg_pose1 += [x[0, 0], x[1, 0], x[2, 0]]
+                msg_pose2 += [x[0, 1], x[1, 1], x[2, 1]]
+                msg_filled += [True]  # filled, object is there
+
+                marker = Marker()
+                marker.header.frame_id = self.params.detector.base_frame
+                marker.ns = marker_ns
+                marker.id = obj['piece']
+                marker.type = Marker.ARROW
+                marker.action = Marker.ADD
+                marker.color = self.color_rgba['full']
+                marker.pose.orientation.w = 1.0
+
+                p1 = Point(x=x[0, 0], y=x[1, 0], z=x[2, 0])
+                p2 = Point(x=x[0, 1], y=x[1, 1], z=x[2, 1])
+                marker.points.append(p1)
+                marker.points.append(p2)
+
+                marker.scale.x = line_width
+                marker.scale.y = line_width * 3
+                marker.scale.z = line_width * 4
+                marker.lifetime = DurationMsg(sec=2)
+
+                marker_array.markers.append(marker)
+
+        msg = Hole()
+        msg.id = msg_ids
+        msg.pose1 = msg_pose1
+        msg.pose2 = msg_pose2
+        msg.filled = msg_filled
+        msg.timestamp = self.timestamp.nanosec
+
+        return msg, marker_array
+
+
     def do_detect_holder(self):
         with utils.DebugTimer("Holder", self, False) as t:
             holder_trn = crb.detect_holder(self.img_u, self.opt)
@@ -339,6 +420,22 @@ class Detector(Node):
         if self.last_holder_trn is not None:
             self.img_u = crb.holder_remove(self.img_u, self.last_holder_trn)
 
+    def draw_pose(self, ax, pose_client_result, calib, ax_size=0.03):
+        if pose_client_result is not None:
+            for obj in pose_client_result['objects']:
+                trn = np.array(obj['T_world_obj'])
+                trn[:3, 3] = trn[:3, 3] * 0.001  # TODO: returned pose is in mm!
+
+                x = np.array([[-ax_size, ax_size, 0, 0, 0, 0],
+                              [0, 0, -ax_size, ax_size, 0, 0],
+                              [0, 0, 0, 0, -ax_size, ax_size]])
+                x = trn[:3, :3] @ x + trn[:3, [3]]
+                u = calib.transform_3d_points_to(x.T).T
+
+                ax.plot(u[0, [0, 1]], u[1, [0, 1]], 'r', linewidth=2)
+                ax.plot(u[0, [2, 3]], u[1, [2, 3]], 'g', linewidth=2)
+                ax.plot(u[0, [4, 5]], u[1, [4, 5]], 'b', linewidth=2)
+
     def do_pose_client(self):
         # capture without homography
         assert self.camera_embedded
@@ -351,9 +448,42 @@ class Detector(Node):
             self.camera_side_node.capture(use_homo=False)
             img_side = self.camera_side_node.img_u
 
-        # cannot use the .info directly due to context caching by rclpy.logger
         with utils.InfoTimer("Pose client", self):
-            time.sleep(1.5)  # TODO placeholder
+            workdir = Path(self.pose_client_workdir)
+            for name, img in (("top", img_top), ("side", img_side)):
+                image_path = workdir / f"{name}.png"
+                if img is None or not cv2.imwrite(str(image_path), img):
+                    raise RuntimeError(f"Failed to save pose client image: {image_path}")
+
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(Path(__file__).resolve().with_name("pose_client.py")),
+                    str(workdir / "top.png"),
+                    str(workdir / "top.yml"),
+                    str(workdir / "side.png"),
+                    str(workdir / "side.yml"),
+                    "--connect", "tcp://192.168.100.33:5555",
+                    "--json", str(workdir / "out.json"),
+                ],
+                check=True,
+            )
+
+            with (workdir / "out.json").open(encoding="utf-8") as fh:
+                pose_client_result = json.load(fh)
+
+            if pose_client_result['status'] != 'ok':
+                pose_client_result = None
+
+        if pose_client_result is not None:
+            msg, marker = self.pose_clent_holes_to_robot_space_msg_marker(
+                pose_client_result, 'holder_parts')
+
+            self._holder_part_marker_publisher.publish(marker)
+            self._holder_part_publisher.publish(msg)
+
+        else:
+            self.get_logger().warning("No part detected")
 
         if self.is_debug:
             fig = self.plt.figure(4)
@@ -362,11 +492,17 @@ class Detector(Node):
             ax.imshow(img_top, cmap='gray', vmin=0, vmax=255)
             ax.title.set_text("Top for pose client")
 
+            self.draw_pose(ax, pose_client_result,
+                           self.camera_node.calib_u_no_homo)
+
             fig = self.plt.figure(5)
             fig.clf()
             ax = fig.gca()
             ax.imshow(img_side, cmap='gray', vmin=0, vmax=255)
             ax.title.set_text("Side for pose client")
+
+            self.draw_pose(ax, pose_client_result,
+                           self.camera_side_node.calib_u_no_homo)
 
             # redraw figures
             fig.canvas.draw_idle()
