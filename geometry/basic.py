@@ -321,17 +321,41 @@ def r2aa(rot: Matrix33):
 
     sa = np.array([rot[2, 1] - rot[1, 2],
                    rot[0, 2] - rot[2, 0],
-                   rot[1, 0] - rot[0, 1]]) / 2  # sin_alpha * ax
+                   rot[1, 0] - rot[0, 1]]) / 2.0  # sin_alpha * ax
 
     sin_alpha = np.sqrt((sa**2).sum())
     cos_alpha = (np.trace(rot) - 1) / 2
 
-    # if cos_alpha < -0.9999:  maybe not needed
-    #    raise NotImplementedError(
-    #        f'r2aa not implemented for rotations near pi (cos={cos_alpha}).')
+    sqq = (rot + rot.T - 2 * np.eye(3)) / 2.0  # (1-cos_alpha) * S^2
 
-    if sin_alpha == 0:  # hard zero test suffices (see note bellow)
-        a = np.array([1, 0, 0])
+    def ax_from_sqq(_sqq):
+        # axis from S^2
+        x = np.sqrt(1 + _sqq[0, 0])
+        y = np.sqrt(1 + _sqq[1, 1])
+        z = np.sqrt(1 + _sqq[2, 2])
+
+        if x > y and x > z:
+            y *= np.sign(_sqq[1, 0])  # xy
+            z *= np.sign(_sqq[2, 0])  # xz
+        elif y > x and y > z:
+            x *= np.sign(_sqq[1, 0])  # xy
+            z *= np.sign(_sqq[1, 2])  # yz
+        else:
+            x *= np.sign(_sqq[2, 0])  # xz
+            y *= np.sign(_sqq[2, 1])  # yz
+        return np.array([x, y, z])
+
+    if cos_alpha <= -1.0:
+        sqq = sqq / 2  # (1-cos_alpha) is 2
+        a = ax_from_sqq(sqq)
+
+    elif sin_alpha == 0:  # hard zero test suffices (see note bellow)
+        if cos_alpha > 0:
+            a = np.array([1, 0, 0])
+        else:
+            # cos_alpha is near -1
+            sqq = sqq / 2  # (1-cos_alpha) is 2
+            a = ax_from_sqq(sqq)
     else:
         a = sa / sin_alpha
         # This has standard accuracy for alpha > sqrt(realmin). Then the

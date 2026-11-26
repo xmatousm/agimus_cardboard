@@ -9,7 +9,6 @@ data_base = os.environ['DATA_BASE']
 
 import matplotlib.pyplot as plt
 import cv2
-import xmmlib.graph.fig as fig
 import yaml
 import agimus_cardboard.crbtools as crb
 import numpy as np
@@ -26,16 +25,14 @@ tmpl_file = '../templates/template_Z.yml'
 # img_dir, file0 = 'data/calib/2025-11-28/', 'zz.png'
 
 # Workplace 1, camera on a bar joined to the robot table [2026-05-25]
-# img_dir, file0 = 'data/calib/2026-05-25/', '00.png'
+img_dir, file0 = data_base + 'calib/2026-05-25/', '00.png'
 
 # Workplace 1, side-camera on a bar joined to the robot table [2026-08-25]
-img_dir, file0 = data_base + 'calib/2026-08-25/', '00.png'
+# img_dir, file0 = data_base + 'calib/2026-08-25/', '00.png'
 
 # %% prepare board
 
-fig.mxfig((2, 2), 1, 1, 'board')
-plt.clf()
-fig.figname(plt.gcf())
+plt.figure()
 
 board, board_points = crb.prepare_aruco_board(plot=True)
 
@@ -72,9 +69,7 @@ for ip in img_files:
 
 h, w = img0.shape[:2]
 
-fig.mxfig((2, 2), 1, 2, f'detect{n}')
-plt.clf()
-fig.figname(plt.gcf())
+plt.figure()
 plt.imshow(img0)
 plt.plot(dp0[:, 0], dp0[:, 1], 'rx')
 
@@ -140,9 +135,7 @@ new_c = np.array([[calib_u.mat_k[0, 2]], [calib_u.mat_k[1, 2]]])
 if calib_u.mat_h is not None:
     new_c = gb.p2e(calib_u.mat_h @ gb.e2p(new_c))
 
-fig.mxfig((2, 2), 2, 2, 'undistort')
-plt.clf()
-fig.figname(plt.gcf())
+plt.figure()
 plt.imshow(img0_u)
 plt.plot(new_c[0], new_c[1], 'gx', markersize=20, markeredgewidth=2)
 

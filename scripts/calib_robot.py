@@ -92,10 +92,11 @@ u_u = calib.transform_points_to(calib_u, u.astype(float).T).T
 plt.imshow(img_u)
 
 plt.plot(u_u[0], u_u[1], 'rx', markersize=10)
+plt.title('Undistorted')
 
-# calibrate rigid motion with scale
+# calibrate rigid motion with scale, homography -> robot
 R0 = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
-
+R0 = np.eye(3)
 rot, trn, scale = crb.abs_ori(R0@gb.e2p(u_u), x, True)
 rot = rot@R0
 
@@ -104,10 +105,33 @@ err = np.sqrt(((x-x1)**2).sum(axis=0))
 print(err)
 print(f'RMS: {np.sqrt((err**2).mean())}')
 aa = gb.r2aa(rot)
+
+x_c = calib_u.transform_points_to_vec(u_u.T).T
+c = calib_u.c_vec
+
+# camera world to robot
+rot_w, trn_w, scale_w, z, x_w = None, None, 10, None, None
+for z_ in np.linspace(-0.01, 0.01, 201):
+    alphas = (z_ - c[2]) / x_c[2]
+    x_w_ = c + alphas * x_c
+    rot_w_, trn_w_, scale_w_ = crb.abs_ori(x_w_, x, True)
+    if np.abs(scale_w_ - 1.0) < np.abs(scale_w - 1.0):
+        rot_w, trn_w, scale_w, z, x_w = rot_w_, trn_w_, scale_w_, z_, x_w_
+
+print(z, scale_w)
+x1 = rot_w@x_w + trn_w
+err = np.sqrt(((x-x1)**2).sum(axis=0))
+print(err)
+print(f'RMS: {np.sqrt((err**2).mean())}')
+aa_w = gb.r2aa(rot_w)
+
+
 calib_robot = {
     'rot_vec': [float(x) for x in aa[0]*aa[1]],
     'trn': [float(x) for x in trn.flatten()],
     'scale': float(scale),
+    'rot_vec_w': [float(x) for x in aa_w[0] * aa_w[1]],
+    'trn_w': [float(x) for x in trn_w.flatten()],
 }
 
 with open(img_file + '_calib_robot.yaml', 'w') as fh:

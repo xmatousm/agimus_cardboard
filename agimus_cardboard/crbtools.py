@@ -203,6 +203,16 @@ class Calib():
         self.w_h: Optional[int] = None  # width of the image after homography
         self.h_h: Optional[int] = None  # height of the image after homography
 
+    @property
+    def rot(self):
+        assert self.r_vec is not None
+        return g.a2r(self.r_vec.flatten())
+
+    @property
+    def c_vec(self):
+        assert self.r_vec is not None
+        return - self.rot.T @ self.t_vec
+
     def to_dict(self):
         """Serialize the instance to a dict using simple types. This is
          suitable, e.g., for saving to a YAML file."""
@@ -335,6 +345,23 @@ class Calib():
             u = self.mat_h @ u
 
         return g.p2e(u).T
+
+    def transform_points_to_vec(self, u):
+        if self.dist is not None:
+            raise NotImplementedError()
+
+        u = u.T
+
+        if self.mat_h is not None:
+            u = g.p2e(np.linalg.inv(self.mat_h) @ g.e2p(u))
+
+        x = np.linalg.inv(self.mat_k) @ g.e2p(u)
+
+        rot = g.a2r(self.r_vec.flatten())
+
+        x = rot.T @ x
+
+        return x.T
 
     def get_undistorted(self, use_homo: bool=True) -> 'Calib':
         mat_k, roi = cv2.getOptimalNewCameraMatrix(
@@ -1076,12 +1103,14 @@ def abs_ori(ux, uy, scale=False):
     ym = uy.mean(axis=1).reshape(-1, 1)
 
     ux1 = ux - xm
-    uy1 = uy - xm
+    uy1 = uy - ym
 
     mat = ux1 @ uy1.T
 
     u, d, vh = np.linalg.svd(mat)
     rot = vh.T @ u.T
+    if np.linalg.det(rot) < 0.0:
+        rot = vh.T @ np.diag([1.0, 1.0, -1.0]) @ u.T
 
     # absolute orientation with scale
     if scale:
