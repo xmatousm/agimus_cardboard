@@ -439,6 +439,7 @@ class Detector(Node):
     def do_pose_client(self):
         # capture without homography
         assert self.camera_embedded
+        self.timestamp = self.camera_node.timestamp
 
         with utils.DebugTimer("Capture top for pose client", self):
             self.camera_node.capture(use_homo=False)
@@ -616,6 +617,7 @@ class Detector(Node):
         # pose client takes very long, do only on request
         if self.pose_request:
             self.do_pose_client()
+            self.pose_request = False
 
         self.capture()
         self.image_process()
