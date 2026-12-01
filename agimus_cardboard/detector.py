@@ -426,9 +426,9 @@ class Detector(Node):
                 trn = np.array(obj['T_world_obj'])
                 trn[:3, 3] = trn[:3, 3] * 0.001  # TODO: returned pose is in mm!
 
-                x = np.array([[-ax_size, ax_size, 0, 0, 0, 0],
-                              [0, 0, -ax_size, ax_size, 0, 0],
-                              [0, 0, 0, 0, -ax_size, ax_size]])
+                x = np.array([[0, ax_size, 0, 0, 0, 0],
+                              [0, 0, 0, ax_size, 0, 0],
+                              [0, 0, 0, 0, 0, ax_size]])
                 x = trn[:3, :3] @ x + trn[:3, [3]]
                 u = calib.transform_3d_points_to(x.T).T
 
@@ -495,6 +495,7 @@ class Detector(Node):
 
             self.draw_pose(ax, pose_client_result,
                            self.camera_node.calib_u_no_homo)
+            fig.savefig(f'{self.timestamp.sec}_top.pdf')
 
             fig = self.plt.figure(5)
             fig.clf()
@@ -504,6 +505,8 @@ class Detector(Node):
 
             self.draw_pose(ax, pose_client_result,
                            self.camera_side_node.calib_u_no_homo)
+            fig.savefig(f'{self.timestamp.sec}_side.pdf')
+
 
             # redraw figures
             fig.canvas.draw_idle()
