@@ -155,6 +155,9 @@ class HolePlannerBase(Node):
         self._action_client = ActionClient(self, TrajectoryAction,
                                            f'{robot_name}/trajectory_goal')
 
+        # Code for requesting holes
+        self.request_holes = {}
+
     def _holes_callback(self, topic, msg_in: Hole):
         if self.freeze_holes:
             self.get_logger().debug(f'{topic} (freeze previous) {self._holes[topic][0]} {self._holes[topic][3]}')
@@ -175,8 +178,12 @@ class HolePlannerBase(Node):
         if topic is None:
             for topic in self._holes:
                 self._holes[topic] = None
+                if topic in self.request_holes:
+                    self.request_holes[topic]()
         else:
             self._holes[topic] = None
+            if topic in self.request_holes:
+                self.request_holes[topic]()
 
     def one_point(self, p, angle, key: str,
                   dx: float = 0.0, dy: float = 0.0, dz: float = 0.0):

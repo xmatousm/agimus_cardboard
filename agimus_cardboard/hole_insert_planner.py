@@ -3,6 +3,8 @@ import numpy as np
 import rclpy
 from agimus_controller_mod_ros import node_utils as utils
 from std_srvs.srv import SetBool
+from std_msgs.msg import Bool
+
 from .hole_planner_base import HolePlannerBase
 
 from agimus_controller_mod.trajectories.shake_insert import ShakeInsert
@@ -46,6 +48,19 @@ class HoleInsertPlanner(HolePlannerBase):
         self.get_logger().info(f"Mode: {self.mode}")
         self.seg_shake = ShakeInsert(self.ee_frame_name)
         self.seg_shake.weights = self.goal_param['normal'].weights
+
+        self._pose_request_publisher = self.create_publisher(
+            Bool, 'pose_request', 1)
+
+        self.pose_requested = False
+        self.request_holes['holder_part'] = self.request_pose
+
+    def request_pose(self) -> None:
+        self.get_logger().info("Requesting pose.")
+        message = Bool()
+        message.data = True
+        self._pose_request_publisher.publish(message)
+        self.pose_requested = True
 
     def gripper(self, state: bool, wait=True):
         if self.gripper_state == state:
@@ -108,7 +123,7 @@ class HoleInsertPlanner(HolePlannerBase):
         self.send_one_point(pu, angle, 'normal', "part up", dz=dz_up)
 
         # cardboard is visible now, clean holes, so the actual data will be used next
-        self.clean_holes()
+        self.clean_holes('hole')
 
         # finish closing the gripper, increase weights, then move down, shake, and grab
         if not self.mode == 'holes':
