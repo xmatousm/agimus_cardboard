@@ -189,6 +189,12 @@ class HoleInsertPlanner(HolePlannerBase):
         # parts are visible, refresh for a check
         self.clean_holes('holder_part')
 
+        # take hole again
+        self.clean_holes('hole')
+        self.publish_working_area('hole_wait')
+        hole_sel = self.read_select_hole('hole', hole_id=hole_sel.hole_id)
+        p, angle_h = hole_sel.u, hole_sel.angle
+
         # move above the hole beginning
         self.send_one_point(p, angle_h, 'normal', "up-", dz=dz_up)
 
