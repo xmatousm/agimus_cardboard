@@ -442,8 +442,10 @@ class Detector(Node):
         self.timestamp = self.camera_node.timestamp
 
         with utils.DebugTimer("Capture top for pose client", self):
+            self.camera_node.set_exposure_rel(0.5)
             self.camera_node.capture(use_homo=False)
             img_top = self.camera_node.img_u
+            self.camera_node.set_exposure_rel(1.0)
 
         with utils.DebugTimer("Capture side for pose client", self):
             self.camera_side_node.capture(use_homo=False)

@@ -31,7 +31,7 @@ class Camera(Node):
         self.params = self.param_listener.get_params()
 
         serial_number = self.params.camera.serial
-        exposure_us = int(self.params.camera.exposure_time * 1e6)
+        self.exposure_us = int(self.params.camera.exposure_time * 1e6)
 
         self.publish_raw = self.params.camera.publish_raw
         self.publish_plane = self.params.camera.publish_plane
@@ -92,7 +92,7 @@ class Camera(Node):
             self.simulated_image = None
 
             self.cam = CameraBasler(serial_number=serial_number,
-                                    exposure_us=exposure_us,
+                                    exposure_us=self.exposure_us,
                                     packet_size=self.params.camera.packet_size,
                                     gain=self.params.camera.gain,
                                     grayscale=True,
@@ -101,11 +101,15 @@ class Camera(Node):
             self.get_logger().info(
                 "Camera initialized:\n" +
                 f"  serial={serial_number}\n" +
-                f"  exposure={exposure_us}\n" +
+                f"  exposure={self.exposure_us}\n" +
                 f"  packet_size={self.params.camera.packet_size}\n" +
                 f"  gain={self.params.camera.gain}\n" +
                 f"  raw={self.publish_raw}\n" +
                 f"  plane={self.publish_plane}")
+
+    def set_exposure_rel(self, rel: float):
+        exposure_us = int(rel * self.exposure_us)
+        self.cam.set_exposure(exposure_us)
 
     def capture(self, use_homo: bool = True):
         self._frame_no += 1
