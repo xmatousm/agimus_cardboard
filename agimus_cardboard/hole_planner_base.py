@@ -254,6 +254,8 @@ class HolePlannerBase(Node):
             return False
         if not (self.params.y_min < u[1] < self.params.y_max):
             return False
+        if not (self.params.z_min < u[2] < self.params.z_max):
+            return False
         if not -3.0 < angle < 3.0:  # TODO better
             return False
         return True

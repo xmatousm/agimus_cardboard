@@ -179,6 +179,15 @@ hole_planner_params:
     default_value: 0.0
     description: "Maximum y-coordinate."
 
+  z_min:
+    type: double
+    default_value: 0.0
+    description: "Minimum z-coordinate."
+
+  z_max:
+    type: double
+    default_value: 0.0
+    description: "Maximum z-coordinate."
 
 
 
