@@ -175,6 +175,8 @@ class CameraBasler:
         #    return
         timeout_time = time.monotonic() + timeout
 
+        self.camera.ExposureAuto.SetValue("Off")
+
         while time.monotonic() < timeout_time:
             try:
                 if not self.camera:
